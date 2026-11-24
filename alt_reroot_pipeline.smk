@@ -1,4 +1,5 @@
 import os
+import glob
 
 configfile: "config.yaml"
 
@@ -24,6 +25,8 @@ rule all:
         expand("alt_reroots/pruned/{virus}_{reroot_type}_pruned_masked.pb.gz", virus=viruses, reroot_type=REROOT_TYPES.keys()),
         expand("alt_reroots/pruned/{virus}_{reroot_type}_pruned_masked.jsonl.gz", virus=viruses, reroot_type=REROOT_TYPES.keys()),
         expand("alt_reroots/reports/{virus}_{reroot_type}_single_split_report.txt", virus=viruses, reroot_type=REROOT_TYPES.keys()),
+        expand("alt_reroots/data/{reroot_type}_dedup_list.txt", reroot_type=REROOT_TYPES.keys()),
+
         #expand("visuals/{virus}_split_visualization.jsonl.gz", virus=config["viruses"]),
         #expand("reports/{virus}_bootstrap_report.tsv", virus=config["viruses"]),
         #"reports/split_parent_distance.tsv",
@@ -184,32 +187,18 @@ rule single_split_pca:
 #this is not correct yet
 rule dedup:
     input:
-        masked_tree="alt_reroots/pruned/{virus}_pruned_masked.pb.gz"
+        masked_trees=lambda wildcards: glob.glob(f"alt_reroots/pruned/*_{wildcards.reroot_type}_pruned_masked.pb.gz")
     output:
-        split_report="reports/{virus}_multi_split_report.txt",
-        #declared so snakemake knows this rule creates it and runs check_bootstraps after.
-        #note snakemake clears this directory before a rerun and on failure.
-        bootstrap_dir=directory("bootstraps/{virus}"),
-        chis="reports/{virus}_multi_split_report_chis.txt"
-    params:
-        bootstrap_splits=config["bootstrap_replicates"]
-    threads:
-        config["threads"]
+        dedup_list="alt_reroots/data/{reroot_type}_dedup_list.txt"
     log:
-        "logs/{virus}_check_multi_split_spectra.log"
+        "alt_reroots/logs/{reroot_type}_dedup.log"
     resources:
         mem_mb=4000,
-        #HIV-1 is by far the largest tree here (~1.5M mutations, ~34k tips) and needs
-        #roughly 54h for 1000 bootstrap replicates, well past the 12h medium cap.
-        runtime=lambda wildcards: 10080 if wildcards.virus in LONG_RUNNING else 720,
-        slurm_partition=lambda wildcards: "long" if wildcards.virus in LONG_RUNNING else "medium",
-        #slurm_extra="--export=ALL",
+        runtime=720,
+        slurm_partition="medium"
     shell:
         """
-        mkdir -p bootstraps
-        mkdir -p bootstraps/{wildcards.virus}
-        mkdir -p reports
-        python3 spectrumSplits/spectrumSplits.py --input_tree {input.masked_tree} --output_spectrum {output.split_report} --bootstrap_splits {params.bootstrap_splits} --bootstrap_dir bootstraps/{wildcards.virus} --nthreads {threads} --calculate_min_chi --min_mutations 1000 > {log} 2>&1
+        python3 viralUSherSpectra/dedup.py -i {input.masked_trees} -o {output.dedup_list} > {log} 2>&1
         """
 
 '''       
