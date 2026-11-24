@@ -19,7 +19,6 @@ viruses = [v for v in os.listdir("/private/groups/corbettlab/lily/spectrumSplits
 
 rule all:
     input:
-        #expand("logs/{viruses}_find_triple_reroots.log", viruses=viruses),
         expand("alt_reroots/pruned/{virus}_{reroot_type}_to_prune.txt", virus=viruses, reroot_type=REROOT_TYPES.keys()),
         expand("alt_reroots/pruned/{virus}_{reroot_type}_pruned.pb.gz", virus=viruses, reroot_type=REROOT_TYPES.keys()),
         expand("alt_reroots/pruned/{virus}_{reroot_type}_pruned_masked.pb.gz", virus=viruses, reroot_type=REROOT_TYPES.keys()),
@@ -42,27 +41,6 @@ rule all:
         #expand("pruned/{virus}_pruned_masked.pb.gz", virus=config["viruses"])
         #do pruning only
         #expand("pruned/{virus}_final_pruned.jsonl.gz", virus=config["viruses"])
-
-'''
-rule find_triple_reroots:
-    input:
-        dir=os.path.join(config["alt_reroot_dir"], "{viruses}/")
-    #output:
-    #    reroot_list="pruned/{virus}_reroots.txt"
-    log:
-        "alt_reroots/logs/{viruses}_find_triple_reroots.log"
-    resources:
-        mem_mb=4000,
-        runtime=720,
-        slurm_partition="medium",
-        #slurm_extra="--export=ALL",
-    shell:
-        """
-        mkdir -p alt_reroots
-        mkdir -p alt_reroots/logs
-        ls {input.dir} > {log} 2>&1
-        """
-'''
 
 rule prune_rerooted:
     input:
@@ -180,6 +158,7 @@ rule check_single_split_spectra:
         python3 spectrumSplits/spectrumSplits.py --input_tree {input.masked_tree} --output_spectrum {output.split_report} --min_chi 100000 > {log} 2>&1
         """
 
+'''
 rule single_split_pca:
     input:
         expand("reports/{virus}_single_split_report.txt", virus=config["viruses"]), metadata=os.path.join(config["data_dir"], "../tree_metadata.tsv")
@@ -200,6 +179,38 @@ rule single_split_pca:
         python3 spectrumSplits/misc/PCA_single_split.py --input reports/combined_single_splits.txt --output {output.better_pca_plot} --metadata {input.metadata} --results reports/single_split_pca_coordinates.txt > logs/single_split_pca_coordinates.log 2>&1
         """
         #python3 spectrumSplits/misc/PCA.py --input reports/combined_single_splits.txt --output {output.pca_plot} > {log} 2>&1
+'''
+
+#this is not correct yet
+rule dedup:
+    input:
+        masked_tree="alt_reroots/pruned/{virus}_pruned_masked.pb.gz"
+    output:
+        split_report="reports/{virus}_multi_split_report.txt",
+        #declared so snakemake knows this rule creates it and runs check_bootstraps after.
+        #note snakemake clears this directory before a rerun and on failure.
+        bootstrap_dir=directory("bootstraps/{virus}"),
+        chis="reports/{virus}_multi_split_report_chis.txt"
+    params:
+        bootstrap_splits=config["bootstrap_replicates"]
+    threads:
+        config["threads"]
+    log:
+        "logs/{virus}_check_multi_split_spectra.log"
+    resources:
+        mem_mb=4000,
+        #HIV-1 is by far the largest tree here (~1.5M mutations, ~34k tips) and needs
+        #roughly 54h for 1000 bootstrap replicates, well past the 12h medium cap.
+        runtime=lambda wildcards: 10080 if wildcards.virus in LONG_RUNNING else 720,
+        slurm_partition=lambda wildcards: "long" if wildcards.virus in LONG_RUNNING else "medium",
+        #slurm_extra="--export=ALL",
+    shell:
+        """
+        mkdir -p bootstraps
+        mkdir -p bootstraps/{wildcards.virus}
+        mkdir -p reports
+        python3 spectrumSplits/spectrumSplits.py --input_tree {input.masked_tree} --output_spectrum {output.split_report} --bootstrap_splits {params.bootstrap_splits} --bootstrap_dir bootstraps/{wildcards.virus} --nthreads {threads} --calculate_min_chi --min_mutations 1000 > {log} 2>&1
+        """
 
 '''       
 rule check_multi_split_spectra:
