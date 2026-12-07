@@ -8,15 +8,27 @@ configfile: "config.yaml"
 LONG_RUNNING = {"Human_immunodeficiency_virus_1"}
 
 REROOT_TYPES = {
+    "refseq": "optimized.pb.gz",
     "midpoint": "midpoint_rerooted.pb.gz",
     "outgroup": "rerooted_no_outgroup_optimized.pb.gz",
     "timetree": "timetree_rerooted.pb.gz"
 }
 
+FASTA_REF_NAMES = {
+    "refseq": "refseq.fa",
+    "midpoint": "midpoint_rerooted.fa",
+    "outgroup": "outgroup_rerooted.fa",
+    "timetree": "treetime_rerooted.fa"
+}
+
 #viruses = os.listdir("/private/groups/corbettlab/lily/spectrumSplits/viral_usher_trees_rerooting/trees/")
 #if we want to only run on viruses with all 3 reroots
-viruses = [v for v in os.listdir("/private/groups/corbettlab/lily/spectrumSplits/viral_usher_trees_rerooting/trees/")
-           if len(os.listdir(os.path.join("/private/groups/corbettlab/lily/spectrumSplits/viral_usher_trees_rerooting/trees/", v))) == 3]
+#no longer only tree files in dir
+#viruses = [v for v in os.listdir("/private/groups/corbettlab/lily/spectrumSplits/viral_usher_trees_rerooting/trees/")
+#           if len(os.listdir(os.path.join("/private/groups/corbettlab/lily/spectrumSplits/viral_usher_trees_rerooting/trees/", v))) == 3]
+
+with open("/private/groups/corbettlab/lily/spectrumSplits/viral_usher_trees_rerooting/trees_with_all_3_methods.txt") as f:
+    viruses = [line.strip() for line in f if line.strip()]
 
 rule all:
     input:
@@ -26,6 +38,7 @@ rule all:
         expand("alt_reroots/pruned/{virus}_{reroot_type}_pruned_masked.jsonl.gz", virus=viruses, reroot_type=REROOT_TYPES.keys()),
         expand("alt_reroots/reports/{virus}_{reroot_type}_single_split_report.txt", virus=viruses, reroot_type=REROOT_TYPES.keys()),
         expand("alt_reroots/data/{reroot_type}_dedup_list.txt", reroot_type=REROOT_TYPES.keys()),
+        "alt_reroots/data/baselines.tsv",
 
         #expand("visuals/{virus}_split_visualization.jsonl.gz", virus=config["viruses"]),
         #expand("reports/{virus}_bootstrap_report.tsv", virus=config["viruses"]),
@@ -184,7 +197,8 @@ rule single_split_pca:
         #python3 spectrumSplits/misc/PCA.py --input reports/combined_single_splits.txt --output {output.pca_plot} > {log} 2>&1
 '''
 
-#this is not correct yet
+#dedup will be the essentially the same every time, but the trees are already separated out into difference 
+#methods so it makes sense to run for each method separately.
 rule dedup:
     input:
         masked_trees=lambda wildcards: glob.glob(f"alt_reroots/pruned/*_{wildcards.reroot_type}_pruned_masked.pb.gz")
@@ -199,6 +213,44 @@ rule dedup:
     shell:
         """
         python3 viralUSherSpectra/dedup.py -i {input.masked_trees} -o {output.dedup_list} > {log} 2>&1
+        """
+
+'''
+rule count_nt:
+    input:
+        fastas=lambda wildcards: os.path.join(config["alt_reroot_dir"], f"{wildcards.virus}/{FASTA_REF_NAMES[wildcards.reroot_type]}")
+    output:
+        baselines="alt_reroots/data/baselines.tsv"
+    log:
+        "alt_reroots/logs/baselines.log"
+    resources:
+        mem_mb=4000,
+        runtime=720,
+        slurm_partition="medium"
+    params:
+        pattern= os.path.join(config["alt_reroot_dir"], f"{wildcards.virus}/*.fa")
+    shell:
+        """
+        python3 viralUSherSpectra/count_nt.py --pattern "{params.pattern}" > {output.baselines} 2>&1 {log}
+        """
+'''
+
+rule count_nt:
+    #input:
+    #    fastas=[os.path.join(config["alt_reroot_dir"], v, FASTA_REF_NAMES[r]) for v in viruses for r in FASTA_REF_NAMES]
+    output:
+        baselines="alt_reroots/data/baselines.tsv"
+    log:
+        "alt_reroots/logs/baselines.log"
+    resources:
+        mem_mb=4000,
+        runtime=720,
+        slurm_partition="medium"
+    params:
+        pattern=os.path.join(config["alt_reroot_dir"], "**", "*.fa")
+    shell:
+        """
+        python3 viralUSherSpectra/count_nts.py --pattern "{params.pattern}" > {output.baselines} 2> {log}
         """
 
 '''       
