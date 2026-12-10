@@ -39,6 +39,13 @@ rule all:
         expand("alt_reroots/reports/{virus}_{reroot_type}_single_split_report.txt", virus=viruses, reroot_type=REROOT_TYPES.keys()),
         expand("alt_reroots/data/{reroot_type}_dedup_list.txt", reroot_type=REROOT_TYPES.keys()),
         "alt_reroots/data/baselines.tsv",
+        expand("alt_reroots/data/{reroot_type}_merged_data.tsv", reroot_type=REROOT_TYPES.keys()),
+        #expand("alt_reroots/data/{reroot_type}_baselines.tsv", reroot_type=REROOT_TYPES.keys()),
+        expand("alt_reroots/data/{reroot_type}_normalized_spectra.tsv", reroot_type=REROOT_TYPES.keys()),
+        expand("alt_reroots/results/{reroot_type}_pca.png", reroot_type=REROOT_TYPES.keys()),
+        expand("alt_reroots/results/{reroot_type}_pca.html", reroot_type=REROOT_TYPES.keys()),
+        expand("alt_reroots/results/{reroot_type}_merged_dataset.tsv", reroot_type=REROOT_TYPES.keys()),
+        expand("alt_reroots/results/{virus}_cosine_distance.tsv", virus=viruses)
 
         #expand("visuals/{virus}_split_visualization.jsonl.gz", virus=config["viruses"]),
         #expand("reports/{virus}_bootstrap_report.tsv", virus=config["viruses"]),
@@ -201,7 +208,8 @@ rule single_split_pca:
 #methods so it makes sense to run for each method separately.
 rule dedup:
     input:
-        masked_trees=lambda wildcards: glob.glob(f"alt_reroots/pruned/*_{wildcards.reroot_type}_pruned_masked.pb.gz")
+        masked_trees=lambda wildcards: [f"alt_reroots/pruned/{v}_{wildcards.reroot_type}_pruned_masked.pb.gz" for v in viruses]
+        #masked_trees=lambda wildcards: glob.glob(f"alt_reroots/pruned/*_{wildcards.reroot_type}_pruned_masked.pb.gz")
     output:
         dedup_list="alt_reroots/data/{reroot_type}_dedup_list.txt"
     log:
@@ -236,6 +244,7 @@ rule count_nt:
 '''
 
 rule count_nt:
+    #how do i confirm that all of these files are present 
     #input:
     #    fastas=[os.path.join(config["alt_reroot_dir"], v, FASTA_REF_NAMES[r]) for v in viruses for r in FASTA_REF_NAMES]
     output:
@@ -252,6 +261,96 @@ rule count_nt:
         """
         python3 viralUSherSpectra/count_nts.py --pattern "{params.pattern}" > {output.baselines} 2> {log}
         """
+
+rule merge_data:
+    input:
+        split_report=lambda wildcards: [os.path.join("alt_reroots/reports", f"{v}_{wildcards.reroot_type}_single_split_report.txt") for v in viruses],
+        dedup_lists= lambda wildcards: os.path.join("alt_reroots/data", f"{wildcards.reroot_type}_dedup_list.txt")
+    #fix below
+    output:
+        merged_data="alt_reroots/data/{reroot_type}_merged_data.tsv"
+    log:
+        "alt_reroots/logs/merge_data_{reroot_type}.log"
+    resources:
+        mem_mb=4000,
+        runtime=720,
+        slurm_partition="medium"
+    shell:
+        """
+        python3 viralUSherSpectra/combine_split_reports.py --dedup {input.dedup_lists} --reports-dir alt_reroots/reports/ --output {output.merged_data} 2> {log}
+        """
+
+rule normalize_spectra:
+    input:
+        baselines="alt_reroots/data/baselines.tsv",
+        dedup_lists="alt_reroots/data/{reroot_type}_dedup_list.txt",
+        merged_data="alt_reroots/data/{reroot_type}_merged_data.tsv",
+        #fastas=[os.path.join(config["alt_reroot_dir"], v, FASTA_REF_NAMES[r]) for v in viruses for r in FASTA_REF_NAMES]
+    output:
+        baselines="alt_reroots/data/{reroot_type}_baselines.tsv",
+        normalized_spectra="alt_reroots/data/{reroot_type}_normalized_spectra.tsv"
+    params:
+        ref_sequence=lambda wildcards: FASTA_REF_NAMES[wildcards.reroot_type]
+    log:
+        "alt_reroots/logs/normalize_spectra_{reroot_type}.log"
+    resources:
+        mem_mb=4000,
+        runtime=720,
+        slurm_partition="medium"
+    shell:
+        """
+        mkdir -p alt_reroots/data
+        awk -F'\t' 'NR==1 || $2=="{params.ref_sequence}"' alt_reroots/data/baselines.tsv > {output.baselines}
+        python3 viralUSherSpectra/normalize_spectra.py -s {input.merged_data} -n {output.baselines} --spectra-key virus -o {output.normalized_spectra}
+        """
+
+rule spectra_pca:
+    input:
+        norm_spectra="alt_reroots/data/{reroot_type}_normalized_spectra.tsv",
+        #baselines="alt_reroots/data/baselines.tsv",
+        #dedup_lists="alt_reroots/data/{reroot_type}_dedup_list.txt",
+        merged_data="alt_reroots/data/{reroot_type}_merged_data.tsv",
+        #fastas=[os.path.join(config["alt_reroot_dir"], v, FASTA_REF_NAMES[r]) for v in viruses for r in FASTA_REF_NAMES]
+    output:
+        pca="alt_reroots/results/{reroot_type}_pca.png",
+        html="alt_reroots/results/{reroot_type}_pca.html",
+        merged="alt_reroots/results/{reroot_type}_merged_dataset.tsv"
+    log:
+        "alt_reroots/logs/spectra_pca_{reroot_type}.log"
+    resources:
+        mem_mb=4000,
+        runtime=720,
+        slurm_partition="medium"
+    shell:
+        """
+        mkdir -p alt_reroots/results
+        python3 viralUSherSpectra/spectra_pca.py -s {input.norm_spectra} -b viralUSherSpectra/baltimore_classification.tsv  -o {output.pca} --html {output.html} --dump-merged {output.merged} --spectra-key virus
+        """
+
+rule spectra_cosine:
+    input:
+        norm_spectra=expand("alt_reroots/data/{reroot_type}_normalized_spectra.tsv", reroot_type=FASTA_REF_NAMES.keys()),
+        #baselines="alt_reroots/data/baselines.tsv",
+        #dedup_lists="alt_reroots/data/{reroot_type}_dedup_list.txt",
+        #merged_data="alt_reroots/data/{reroot_type}_merged_data.tsv",
+        #fastas=[os.path.join(config["alt_reroot_dir"], v, FASTA_REF_NAMES[r]) for v in viruses for r in FASTA_REF_NAMES]
+    output:
+        cosine="alt_reroots/results/{virus}_cosine_distance.tsv"
+    log:
+        "alt_reroots/logs/spectra_cosine_{virus}.log"
+    resources:
+        mem_mb=4000,
+        runtime=720,
+        slurm_partition="medium"
+    params:
+        virus=lambda wildcards: wildcards.virus,
+        methods=" ".join(FASTA_REF_NAMES.keys())
+    shell:
+        """
+        python3 viralUSherSpectra/rooting_cosine.py --virus {params.virus} --methods {params.methods} --data-dir alt_reroots/data --output {output.cosine} 2> {log}
+        """
+
+
 
 '''       
 rule check_multi_split_spectra:

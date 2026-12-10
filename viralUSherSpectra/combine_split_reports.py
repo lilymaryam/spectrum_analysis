@@ -3,6 +3,7 @@ import csv
 import os
 import sys
 
+KEEP_COLS = ["Total_Mutations", "Number_Tips"]
 MUT_COLS = ["AC", "AG", "AT", "CA", "CG", "CT", "GA", "GC", "GT", "TA", "TC", "TG"]
 TREE_SUFFIX = "_pruned_masked.pb.gz"
 REPORT_SUFFIX = "_single_split_report.txt"
@@ -39,11 +40,11 @@ def main():
             print(f"WARNING: report is empty, skipping: {report}", file=sys.stderr)
             continue
 
-        rows.append([virus] + [first[c] for c in MUT_COLS])
+        rows.append([virus] + [first[c] for c in KEEP_COLS + MUT_COLS])
 
     with open(args.output, "w", newline="") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
-        writer.writerow(["virus"] + MUT_COLS)
+        writer.writerow(["virus"] + KEEP_COLS + MUT_COLS)
         writer.writerows(rows)
 
     print(f"Wrote {len(rows)} of {len(trees)} trees to {args.output}", file=sys.stderr)
