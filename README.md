@@ -1,56 +1,57 @@
-# spectrumSplits for viral usher trees 
-This is a pipeline repository to analyze rerooted virus trees for mutation spectrum splits 
+# spectrumSplits analysis for viral_usher_trees
+## Set Up 
+This pipeline was run on a Linux HPC cluster. Snakemake and Slurm were used to distribute computing resources. 
 
-## Setup 
-all dependencies are listed in envs/splits.yaml
-spectrumSplits repo is expected to be downloaded or soft linked into the top dir of this repo.
-I'm 99% sure usher is totally separate conda local build (after building you dont need the env active)
+usher was compiled with a conda local build v0.7.0. local build instructions explained here: https://usher-wiki.readthedocs.io/en/latest/Installation.html. 
 
-apparently usher for conda is fixed i need to check that at some point
+conda environment was activated before running snakemake pipeline with slurm executor. `./envs/splits.yaml`
 
-# In this repo i have downloaded spectrumSplits (version? i dont think russ has updated it) and modified it for use with viral_usher_trees and my pipeline
+Need to download viral_usher_trees data. Git clone the github to a dir with sufficient space. Save the path to `viral_usher_trees/trees` in `data_dir` within `config.yaml`. 
+Note that viral_usher_trees updates every month. Manually Git pull every month or automate data update. 
 
-## update 12/17/25
-this is a fairly complex project consisting of 432 datasets and 2 (currently) pipelines. the first pipeline is outgrouping which is approximately 80% done with a few ongoing elements including 
-- [ ] figure out if i can get more blast results for the 70 trees that dont have outgroups
-- [ ] figure out how to classify good outgroups vs bad ones and 
-- [ ] maybe retry outgrouping currently bad data
-- [ ] figure out if the default ancestral node needs to be moved, when the outgroup is correct
-- [ ] identify a good dataset to move forward with on spectrum splits (this will probably change multiple times but just to get a full pipeline)
-- [ ] figure out how to stop qc prune mutation splits from overdoing it 
-- [ ] figure out if mask sites is reasonable
-- [ ] identify full tree spectra with spectrumsplits parameters that prevent iteration 
-- [ ] run pca on full spectra
+The viruses that will be run through the pipeline need to be listed in viruses in `config.yaml`. If new viruses are added to viral usher trees they must be added to `config.yaml`.
+
+This codebase builds upon the code and analysis created by Russell Corbett-Detig in (spectrumSplits)[https://github.com/russcd/spectrumSplits]. I have copied relevant files from commit 74049f7. This is a clean copy. My spectrumSplits subdir contains scripts from this commit and modified for its own purposes. These files are no longer tracked to the original repo and are now a component of this repo and version controlled to this repository. 
+
+## Data Processing and Analysis
+These are the steps of the analysis explained. Data processing is all connected through a snakemake pipeline `analyze.smk` which is used to run everything consecutively. 
+The command to run snakemake on the HPC cluster I used is `snakemake -s analyze.smk --executor slurm -j {number of jobs}` which will run all viruses in `config.yaml`. 
+
+### Preprocessing 
+
+#### Prune errant samples 
+Within the pipeline analyze.smk, `spectrumSplits/qc/prune_mutation_sample_ratio.py` is used as in the original SARS-CoV-2 analysis. This code is very similar to the original codebase 
+with 2 main exceptions:
+
+The first is that the threshold calculated for mutation/leaf ratio is 3 standard deviations above the mean instead of 2 (np.mean(ratios) + np.std(ratios) * 3) because these datasets 
+are much smaller than the SARS-CoV-2 dataset.
+
+The second is that the script no longer prunes the tree within the code using bte. This has been moved to a subsequent snakemake rule which uses matUtils extract for pruning to protect 
+the pipeline from pruning edge cases in bte. 
+
+#### Mask aberrant mutations 
+After sample pruning, check for mutation positions that occur frequently and non uniformly across the tree. This code is adapted from `spectrumSplits/qc/mask_site_splits.py` in 
+https://github.com/russcd/spectrumSplits (the original spectrumSplits database). It was written for SARS-CoV-2 and the default parameters are not going to work on the smaller viral datasets. 
+
+For this reason, `--calculate_min_mutations` `--calculate_max_chi` are additional flags that have been added to the script and should be flagged in the command for running  mutation masking: 
+`python3 spectrumSplits/qc/mask_site_splits.py --input_tree {path to tree that has had errant samples pruned (previous step)}` 
+
+These 2 flags will change the minimum number of mutations needed to inspect a node (minimum will never be lower than 10) and chi threshold used to identify nodes where spectra changes. 
+
+### Call spectrumSplits 
+After pruning and masking, spectrum splits may be called, however, the same issue persists where the original code makes assumptions about the dataset and hardcodes cutoffs. To adjust the 
+algorithm to the datasets in viral_usher_trees  `--calculate_min_chi` must be called to overwrite default cutoff values intended for the 8M sample SARS-CoV-2 tree. `python3 spectrumSplits/spectrumSplits.py  --input_tree {path to processed tree} --output_spectrum {path to spectrum} --calculate_min_chi`. Current version of script has min_mutations set to 1000. 
+
+#### Identify single mutation spectra of tree from root node
+For each viral tree, the mutation spectra of the root node (representing the tree as a whole) is calculating, restricting subsequent splits. The purpose of this is to get a sense of each dataset as a whole. 
+These overall spectra are compared to each other in a PCA (`spectrumSplits/misc/PCA_single_split.py`). 
+
+##### Bootstraps
+To examine the validity of the splits identified, bootstraps are highly recommended. I chose 1000. For some datasets, split identification will likely not be exact to the same node but similarity 
+can be measured through jaccard similarity (spectra difference) and node distance. Bootstrap analysis is done with `/spectrumSplits/misc/process_bootstraps.py` which is highly similar to the original 
+version found in https://github.com/russcd/spectrumSplits.
 
 
-## Adapting spectrumSplits to viral_usher_trees
-The original spectrumSplits algorithm relies on a chi2 cutoff of 500. This cutoff will not be appropriate for trees of smaller sizes (as all 432 viruses are). To adjust, 
-
-
-## After running spectrumSplits
-if using bootstraps, use process_bootstraps.py to analyze variation between (note i still dont know if bootstraps will be helpful )
-
-update 1/26/26: 1000 bootstraps appear to support signal for measles. will check other trees as well.
-
-
-## looking for more data.
-human respirovirus 1 probably should be pruned before rerooting. will come back to this 
-
-enterovirus d68 probably needs a more ancestral root but outgrouping looks alright. tree time for this runs into a similar issue 
-
-## update 
-I'm going to repeat spectra analysis on ../reroot_pipeline/viral_usher_trees/trees/Influenza_A_virus_A_California_07_2009_H1N1_4/timetree_rerooted.pb.gz. if it goes well i will try to generalize pipeline a bit 
-
-## pipeline 
-#prune weird samples based on errant mut rations (adjust mut ratios for different viruses?)
-
-#general pipeline command 
-`python3 spectrumSplits/qc/prune_mutation_sample_ratio.py --input_tree {input.tree} --output_tree test --prune_list {output.prune_list} > {log} 2>&1`
-#command for flu
-#note output tree doesnt currently exist. i disabled it in case it breaks.
-#maybe reenable it i dont want to prune destructively
-#im hoping these methods work well on good data, that is what im testing now
-`python3 spectrumSplits/qc/prune_mutation_sample_ratio.py --input_tree ../reroot_pipeline/viral_usher_trees/trees/Influenza_A_virus_A_California_07_2009_H1N1_4/timetree_rerooted.pb.gz --output_tree Influenza_A_virus_A_California_07_2009_H1N1_4_pruned.pb.gz --prune_list Influenza_A_virus_A_California_07_2009_H1N1_4_prune_list`
 
 
 

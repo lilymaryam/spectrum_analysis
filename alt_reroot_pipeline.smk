@@ -45,7 +45,8 @@ rule all:
         expand("alt_reroots/results/{reroot_type}_pca.png", reroot_type=REROOT_TYPES.keys()),
         expand("alt_reroots/results/{reroot_type}_pca.html", reroot_type=REROOT_TYPES.keys()),
         expand("alt_reroots/results/{reroot_type}_merged_dataset.tsv", reroot_type=REROOT_TYPES.keys()),
-        expand("alt_reroots/results/{virus}_cosine_distance.tsv", virus=viruses)
+        expand("alt_reroots/results/{virus}_cosine_distance.tsv", virus=viruses),
+        "alt_reroots/results/rooting_cosine.png"
 
         #expand("visuals/{virus}_split_visualization.jsonl.gz", virus=config["viruses"]),
         #expand("reports/{virus}_bootstrap_report.tsv", virus=config["viruses"]),
@@ -325,6 +326,18 @@ rule spectra_pca:
         """
         mkdir -p alt_reroots/results
         python3 viralUSherSpectra/spectra_pca.py -s {input.norm_spectra} -b viralUSherSpectra/baltimore_classification.tsv  -o {output.pca} --html {output.html} --dump-merged {output.merged} --spectra-key virus
+        """
+
+rule plot_cosine:
+    input:
+        cosine=expand("alt_reroots/results/{virus}_cosine_distance.tsv", virus=viruses)
+    output:
+        plot="alt_reroots/results/rooting_cosine.png"
+    log:
+        "alt_reroots/logs/plot_cosine.log"
+    shell:
+        """
+        python3 viralUSherSpectra/plot_rooting_cosine.py --inputs {input.cosine} --output {output.plot} 2> {log}
         """
 
 rule spectra_cosine:
